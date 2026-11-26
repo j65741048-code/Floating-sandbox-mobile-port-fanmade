@@ -1,9 +1,11 @@
 # Put this at: .github/workflows/build-apk.yml  (HelloToolCore.java stays in the repo root)
-# Run: Actions tab -> "Build APK" -> Run workflow.
+# Runs automatically on every push, or manually: Actions tab -> "Build APK" -> Run workflow.
 # Success -> download artifact "FSMobile-apk" (app-debug.apk).
 # Failure -> download artifact "build-log" (build.log + Gradle reports).
 name: Build APK
-on: [workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
