@@ -1,4 +1,4 @@
-# Put this at: .github/workflows/build-apk.yml  (HelloToolCore.java stays in the repo root)
+# Put this at: .github/workflows/build-apk.yml  (no other files needed)
 # Runs automatically on every push, or manually: Actions tab -> "Build APK" -> Run workflow.
 # Success -> download artifact "FSMobile-apk" (app-debug.apk).
 # Failure -> download artifact "build-log" (build.log + Gradle reports).
@@ -18,8 +18,6 @@ jobs:
       - id: java
         uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
-      - id: android
-        uses: android-actions/setup-android@v3
       - id: gradle
         uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: 8.7 }
@@ -27,8 +25,20 @@ jobs:
       - name: Install SDK platform
         run: |
           exec > >(tee -a build.log) 2>&1
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          set -x
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          sudo mkdir -p "$ANDROID_HOME" && sudo chown -R "$USER" "$ANDROID_HOME"
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
+          if [ -z "$SDKM" ]; then
+            curl -sSLo tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q tools.zip -d tools-tmp
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mv tools-tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Generate Android project
         run: |
@@ -36,7 +46,48 @@ jobs:
           set -x
           P=app/src/main/java/com/example/fsmobile
           mkdir -p $P app/src/main/res/drawable
-          cp HelloToolCore.java $P/
+          cat > $P/HelloToolCore.java <<'EOT2'
+          package com.example.fsmobile;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          /** Pure-Java core: a tiny "world", a Tool interface, and the Hello World tool. */
+          public class HelloToolCore {
+
+              public static class Message {
+                  public final String text; public final float x, y; public int ttl = 180; // frames
+                  Message(String t, float x, float y) { text = t; this.x = x; this.y = y; }
+              }
+
+              public static class World {
+                  public final List<Message> messages = new ArrayList<>();
+                  public void say(String t, float x, float y) { messages.add(new Message(t, x, y)); }
+                  public void tick() { messages.removeIf(m -> --m.ttl <= 0); }
+              }
+
+              public interface Tool { String name(); void onTap(World w, float x, float y); }
+
+              /** The test tool: tap it, then tap the sea, and the game says "hello world". */
+              public static class HelloWorldTool implements Tool {
+                  public String name() { return "Hello"; }
+                  public void onTap(World w, float x, float y) { w.say("hello world", x, y); }
+              }
+
+              // Desktop test: java com.example.fsmobile.HelloToolCore
+              public static void main(String[] a) {
+                  World w = new World();
+                  Tool t = new HelloWorldTool();
+                  t.onTap(w, 10, 20);
+                  boolean ok = w.messages.size() == 1 && w.messages.get(0).text.equals("hello world");
+                  System.out.println("Game says: " + w.messages.get(0).text);
+                  for (int i = 0; i < 180; i++) w.tick();
+                  ok &= w.messages.isEmpty();
+                  System.out.println(ok ? "TEST PASSED" : "TEST FAILED");
+                  if (!ok) System.exit(1);
+              }
+          }
+          EOT2
 
           cat > settings.gradle <<'EOT'
           pluginManagement {
