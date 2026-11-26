@@ -1,1 +1,89 @@
-
+# Put this at: .github/workflows/build-apk.yml
+# Put HelloToolCore.java in the repo root. Then: Actions tab -> "Build APK" -> Run workflow.
+name: Build APK
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.7 }
+      - name: Generate Android project
+        run: |
+          P=app/src/main/java/com/example/fsmobile
+          mkdir -p $P
+          cp HelloToolCore.java $P/
+          echo "rootProject.name='FSMobile'
+          include ':app'" > settings.gradle
+          cat > build.gradle <<'EOT'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOT
+          cat > app/build.gradle <<'EOT'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.example.fsmobile'
+            compileSdk 34
+            defaultConfig { applicationId 'com.example.fsmobile'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          EOT
+          cat > app/src/main/AndroidManifest.xml <<'EOT'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Floating Sandbox Mobile">
+              <activity android:name=".MainActivity" android:exported="true"
+                        android:screenOrientation="landscape">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOT
+          cat > $P/MainActivity.java <<'EOT'
+          package com.example.fsmobile;
+          import android.app.Activity;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.os.Bundle;
+          import android.view.*;
+          import com.example.fsmobile.HelloToolCore.*;
+          public class MainActivity extends Activity {
+            @Override protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new GameView(this)); }
+            static class GameView extends View {
+              final World world = new World();
+              final Tool hello = new HelloWorldTool();
+              final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              boolean toolActive = false;
+              GameView(Context c) { super(c); }
+              RectF btn() { return new RectF(20, 20, 260, 140); }
+              @Override protected void onDraw(Canvas c) {
+                c.drawColor(Color.rgb(20, 90, 160));
+                p.setColor(toolActive ? Color.YELLOW : Color.WHITE);
+                c.drawRoundRect(btn(), 20, 20, p);
+                p.setColor(Color.BLACK); p.setTextSize(56);
+                c.drawText(hello.name() + " tool", 40, 105, p);
+                p.setColor(Color.WHITE); p.setTextSize(72);
+                for (Message m : world.messages) c.drawText(m.text, m.x, m.y, p);
+                world.tick(); postInvalidateDelayed(16);
+              }
+              @Override public boolean onTouchEvent(MotionEvent e) {
+                if (e.getAction() != MotionEvent.ACTION_DOWN) return true;
+                if (btn().contains(e.getX(), e.getY())) toolActive = !toolActive;
+                else if (toolActive) hello.onTap(world, e.getX(), e.getY());
+                return true;
+              }
+            }
+          }
+          EOT
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FSMobile-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
