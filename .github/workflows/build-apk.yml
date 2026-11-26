@@ -1,11 +1,16 @@
-# Put this at: .github/workflows/build-apk.yml
-# Put HelloToolCore.java in the repo root. Then: Actions tab -> "Build APK" -> Run workflow.
+# Put this at: .github/workflows/build-apk.yml  (HelloToolCore.java stays in the repo root)
+# Run: Actions tab -> "Build APK" -> Run workflow.
+# Success -> download artifact "FSMobile-apk" (app-debug.apk).
+# Failure -> download artifact "build-log" (build.log + Gradle reports).
 name: Build APK
-on: [workflow_dispatch, push]
+on: [workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -13,28 +18,65 @@ jobs:
       - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.7 }
+
+      - name: Install SDK platform
+        run: |
+          exec > >(tee -a build.log) 2>&1
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
       - name: Generate Android project
         run: |
+          exec > >(tee -a build.log) 2>&1
+          set -x
           P=app/src/main/java/com/example/fsmobile
-          mkdir -p $P
+          mkdir -p $P app/src/main/res/drawable
           cp HelloToolCore.java $P/
-          echo "rootProject.name='FSMobile'
-          include ':app'" > settings.gradle
+
+          cat > settings.gradle <<'EOT'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'FSMobile'
+          include ':app'
+          EOT
+
           cat > build.gradle <<'EOT'
           plugins { id 'com.android.application' version '8.5.2' apply false }
           EOT
+
+          cat > gradle.properties <<'EOT'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOT
+
           cat > app/build.gradle <<'EOT'
           plugins { id 'com.android.application' }
           android {
             namespace 'com.example.fsmobile'
             compileSdk 34
-            defaultConfig { applicationId 'com.example.fsmobile'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
-            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            defaultConfig {
+              applicationId 'com.example.fsmobile'
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
           }
           EOT
+
           cat > app/src/main/AndroidManifest.xml <<'EOT'
+          <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="Floating Sandbox Mobile">
+            <application android:label="Floating Sandbox Mobile"
+                         android:icon="@drawable/ic_launcher">
               <activity android:name=".MainActivity" android:exported="true"
                         android:screenOrientation="landscape">
                 <intent-filter>
@@ -45,6 +87,30 @@ jobs:
             </application>
           </manifest>
           EOT
+
+          # Icon: HMHS Britannic sinking by the bow (drawn as a vector, no download needed)
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOT'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#0B2545" android:pathData="M0,0h108v108h-108z"/>
+            <path android:fillColor="#F4E9C8" android:pathData="M18,20m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0"/>
+            <group android:rotation="18" android:pivotX="56" android:pivotY="52">
+              <path android:fillColor="#F2F2F2" android:pathData="M10,50L104,50L92,66L16,66Z"/>
+              <path android:fillColor="#2E8B57" android:pathData="M12,56L100,56L96,60L14,60Z"/>
+              <path android:fillColor="#D81E1E" android:pathData="M38,51h4v4h-4z M66,51h4v4h-4z"/>
+              <path android:fillColor="#E8E8E8" android:pathData="M24,43H74V50H24Z"/>
+              <path android:fillColor="#E9B44C" android:pathData="M28,28h7v16h-7z M40,28h7v16h-7z M52,28h7v16h-7z M64,28h7v16h-7z"/>
+              <path android:fillColor="#111111" android:pathData="M28,28h7v3h-7z M40,28h7v3h-7z M52,28h7v3h-7z M64,28h7v3h-7z"/>
+              <path android:fillColor="#222222" android:pathData="M20,22h1.5v22h-1.5z M82,24h1.5v20h-1.5z"/>
+            </group>
+            <path android:fillColor="#1B78C4" android:pathData="M0,68Q13,62 27,68T54,68T81,68T108,68V108H0Z"/>
+            <path android:fillColor="#0D3F75" android:pathData="M0,82Q13,77 27,82T54,82T81,82T108,82V108H0Z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M84,66m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0 M92,70m-2,0a2,2 0,1 1,4 0a2,2 0,1 1,-4 0"/>
+          </vector>
+          EOT
+
           cat > $P/MainActivity.java <<'EOT'
           package com.example.fsmobile;
           import android.app.Activity;
@@ -61,7 +127,7 @@ jobs:
               final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
               boolean toolActive = false;
               GameView(Context c) { super(c); }
-              RectF btn() { return new RectF(20, 20, 260, 140); }
+              RectF btn() { return new RectF(20, 20, 360, 140); }
               @Override protected void onDraw(Canvas c) {
                 c.drawColor(Color.rgb(20, 90, 160));
                 p.setColor(toolActive ? Color.YELLOW : Color.WHITE);
@@ -81,9 +147,24 @@ jobs:
             }
           }
           EOT
-      - name: Build
-        run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee -a build.log
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: FSMobile-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload log (only if something failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            app/build/reports/**
+          if-no-files-found: ignore
