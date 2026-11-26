@@ -14,11 +14,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - id: java
+        uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
+      - id: android
+        uses: android-actions/setup-android@v3
+      - id: gradle
+        uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: 8.7 }
 
       - name: Install SDK platform
@@ -161,6 +164,19 @@ jobs:
           name: FSMobile-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Save step results into the log
+        if: failure()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          {
+            echo "=== FAILED RUN $(date) ==="
+            echo "=== Step outcomes (look for \"outcome\": \"failure\") ==="
+            echo "$STEPS"
+            echo "=== Files in repo root ==="
+            ls -la
+          } >> build.log
+
       - name: Upload log (only if something failed)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -169,4 +185,5 @@ jobs:
           path: |
             build.log
             app/build/reports/**
-          if-no-files-found: ignore
+          if-no-files-found: warn
+          include-hidden-files: true
