@@ -46,44 +46,85 @@ jobs:
           set -x
           P=app/src/main/java/com/example/fsmobile
           mkdir -p $P app/src/main/res/drawable
-          cat > $P/HelloToolCore.java <<'EOT2'
+          cat > $P/SandboxCore.java <<'EOT2'
           package com.example.fsmobile;
 
           import java.util.ArrayList;
           import java.util.List;
 
-          /** Pure-Java core: a tiny "world", a Tool interface, and the Hello World tool. */
-          public class HelloToolCore {
+          /** Pure-Java game core: flat sea, the Titanic, and the Hammer tool. */
+          public class SandboxCore {
+              public static final float W = 1600f, H = 720f, SEA_Y = 420f; // world size, flat waterline
+              public static final int SINK_AT = 3;                         // hammer hits needed to sink her
 
               public static class Message {
-                  public final String text; public final float x, y; public int ttl = 180; // frames
-                  Message(String t, float x, float y) { text = t; this.x = x; this.y = y; }
+                  public final String text; public final float x, y; public int ttl;
+                  Message(String t, float x, float y, int ttl) { text = t; this.x = x; this.y = y; this.ttl = ttl; }
+              }
+
+              public static class Ship {
+                  public float x = 800f, y = SEA_Y, tilt = 0f, flood = 0f, vy = 0f; // tilt in degrees, positive = bow down
+                  public final List<float[]> holes = new ArrayList<>();           // hole positions in ship-local coords
+                  public float[] toLocal(float wx, float wy) {
+                      double r = Math.toRadians(-tilt);
+                      float dx = wx - x, dy = wy - y;
+                      return new float[]{(float) (dx * Math.cos(r) - dy * Math.sin(r)),
+                                         (float) (dx * Math.sin(r) + dy * Math.cos(r))};
+                  }
+                  public boolean hits(float wx, float wy) {
+                      float[] l = toLocal(wx, wy);
+                      return Math.abs(l[0]) <= 450f && l[1] >= -120f && l[1] <= 30f;
+                  }
               }
 
               public static class World {
+                  public Ship ship = new Ship();
                   public final List<Message> messages = new ArrayList<>();
-                  public void say(String t, float x, float y) { messages.add(new Message(t, x, y)); }
-                  public void tick() { messages.removeIf(m -> --m.ttl <= 0); }
+                  public boolean sunk = false;
+
+                  public void say(String t, float x, float y, int ttl) { messages.add(new Message(t, x, y, ttl)); }
+                  public void reset() { ship = new Ship(); messages.clear(); sunk = false; }
+
+                  public void tick() {
+                      messages.removeIf(m -> --m.ttl <= 0);
+                      if (ship.holes.size() >= SINK_AT) {
+                          if (ship.flood < 1f) {                       // slow flooding, bow settles
+                              ship.flood = Math.min(1f, ship.flood + 0.0006f * ship.holes.size());
+                              ship.tilt = ship.flood * 18f;
+                              ship.y = SEA_Y + ship.flood * 40f;
+                          } else {                                     // final plunge
+                              ship.tilt = Math.min(45f, ship.tilt + 0.15f);
+                              ship.vy += 0.02f;
+                              ship.y += ship.vy;
+                          }
+                          if (!sunk && ship.y > SEA_Y + 340f) { sunk = true; say("Titanic has sunk", 800f, 250f, 400); }
+                      }
+                  }
               }
 
               public interface Tool { String name(); void onTap(World w, float x, float y); }
 
-              /** The test tool: tap it, then tap the sea, and the game says "hello world". */
-              public static class HelloWorldTool implements Tool {
-                  public String name() { return "Hello"; }
-                  public void onTap(World w, float x, float y) { w.say("hello world", x, y); }
+              /** Hit the ship to punch holes in her hull. Enough holes and she sinks. */
+              public static class HammerTool implements Tool {
+                  public String name() { return "Hammer"; }
+                  public void onTap(World w, float x, float y) {
+                      if (w.sunk) return;
+                      if (w.ship.hits(x, y)) { w.ship.holes.add(w.ship.toLocal(x, y)); w.say("BAM!", x, y, 30); }
+                      else w.say("miss", x, y, 20);
+                  }
               }
 
-              // Desktop test: java com.example.fsmobile.HelloToolCore
+              // Desktop test: java com.example.fsmobile.SandboxCore
               public static void main(String[] a) {
                   World w = new World();
-                  Tool t = new HelloWorldTool();
-                  t.onTap(w, 10, 20);
-                  boolean ok = w.messages.size() == 1 && w.messages.get(0).text.equals("hello world");
-                  System.out.println("Game says: " + w.messages.get(0).text);
-                  for (int i = 0; i < 180; i++) w.tick();
-                  ok &= w.messages.isEmpty();
-                  System.out.println(ok ? "TEST PASSED" : "TEST FAILED");
+                  Tool t = new HammerTool();
+                  t.onTap(w, 800, 380); t.onTap(w, 700, 380);
+                  for (int i = 0; i < 2000; i++) w.tick();
+                  boolean ok = !w.sunk && w.ship.holes.size() == 2;
+                  t.onTap(w, 900, 380);
+                  for (int i = 0; i < 5000 && !w.sunk; i++) w.tick();
+                  ok &= w.sunk;
+                  System.out.println(ok ? "TEST PASSED: Titanic sank after 3 hammer hits" : "TEST FAILED");
                   if (!ok) System.exit(1);
               }
           }
@@ -132,9 +173,11 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <application android:label="Floating Sandbox Mobile"
-                         android:icon="@drawable/ic_launcher">
+                         android:icon="@drawable/ic_launcher"
+                         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
               <activity android:name=".MainActivity" android:exported="true"
-                        android:screenOrientation="landscape">
+                        android:screenOrientation="sensorLandscape"
+                        android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
@@ -174,30 +217,88 @@ jobs:
           import android.graphics.*;
           import android.os.Bundle;
           import android.view.*;
-          import com.example.fsmobile.HelloToolCore.*;
+          import com.example.fsmobile.SandboxCore.*;
+
           public class MainActivity extends Activity {
-            @Override protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new GameView(this)); }
+            @Override protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new GameView(this)); hideBars(); }
+            @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
+            void hideBars() {
+              getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            }
+
             static class GameView extends View {
               final World world = new World();
-              final Tool hello = new HelloWorldTool();
+              final Tool hammer = new HammerTool();
               final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-              boolean toolActive = false;
-              GameView(Context c) { super(c); }
-              RectF btn() { return new RectF(20, 20, 360, 140); }
+              final Path path = new Path();
+              final float d;
+              boolean hammerOn = true;
+              float s = 1, ox = 0, oy = 0;
+
+              GameView(Context c) { super(c); d = c.getResources().getDisplayMetrics().density; }
+              RectF hammerBtn() { return new RectF(16 * d, 16 * d, 176 * d, 64 * d); }
+              RectF resetBtn() { return new RectF(188 * d, 16 * d, 308 * d, 64 * d); }
+
+              void drawShip(Canvas c) {
+                Ship sh = world.ship;
+                c.save(); c.translate(sh.x, sh.y); c.rotate(sh.tilt);
+                p.setStyle(Paint.Style.FILL);
+                path.reset(); path.moveTo(-450, -70); path.lineTo(470, -70); path.lineTo(410, 40);
+                path.lineTo(-400, 40); path.lineTo(-450, -10); path.close();
+                p.setColor(Color.rgb(25, 25, 25)); c.drawPath(path, p);                   // black hull
+                p.setColor(Color.rgb(155, 28, 28)); c.drawRect(-430, 5, 430, 40, p);      // red boot topping
+                p.setColor(Color.WHITE); c.drawRect(-445, -70, 465, -62, p);              // white stripe
+                p.setColor(Color.rgb(240, 240, 240)); c.drawRect(-380, -120, 380, -70, p); // superstructure
+                p.setColor(Color.rgb(120, 120, 120)); c.drawRect(-380, -97, 380, -93, p);
+                float[] fx = {-190, -90, 10, 110};
+                for (float x : fx) {
+                  p.setColor(Color.rgb(224, 164, 58)); c.drawRect(x, -230, x + 44, -120, p); // buff funnels
+                  p.setColor(Color.BLACK); c.drawRect(x, -230, x + 44, -210, p);             // black tops
+                }
+                p.setColor(Color.rgb(60, 60, 60)); p.setStrokeWidth(6);
+                c.drawLine(340, -120, 340, -270, p); c.drawLine(-340, -120, -340, -250, p); // masts
+                for (float[] h : sh.holes) {
+                  p.setColor(Color.rgb(255, 140, 0)); c.drawCircle(h[0], h[1], 17, p);
+                  p.setColor(Color.BLACK); c.drawCircle(h[0], h[1], 11, p);
+                }
+                c.restore();
+              }
+
               @Override protected void onDraw(Canvas c) {
-                c.drawColor(Color.rgb(20, 90, 160));
-                p.setColor(toolActive ? Color.YELLOW : Color.WHITE);
-                c.drawRoundRect(btn(), 20, 20, p);
-                p.setColor(Color.BLACK); p.setTextSize(56);
-                c.drawText(hello.name() + " tool", 40, 105, p);
-                p.setColor(Color.WHITE); p.setTextSize(72);
+                float w = getWidth(), h = getHeight();
+                s = Math.min(w / SandboxCore.W, h / SandboxCore.H);
+                ox = (w - SandboxCore.W * s) / 2; oy = (h - SandboxCore.H * s) / 2;
+                c.drawColor(Color.rgb(150, 205, 255));                  // sky
+                c.save(); c.translate(ox, oy); c.scale(s, s);
+                drawShip(c);
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(20, 90, 160));
+                c.drawRect(-3000, SandboxCore.SEA_Y, 5000, 4000, p);    // flat sea, no waves
+                p.setTextAlign(Paint.Align.CENTER); p.setTextSize(48); p.setColor(Color.WHITE);
+                p.setShadowLayer(6, 0, 0, Color.BLACK);
                 for (Message m : world.messages) c.drawText(m.text, m.x, m.y, p);
+                p.clearShadowLayer();
+                c.restore();
+                p.setTextAlign(Paint.Align.LEFT); p.setTextSize(22 * d);
+                p.setColor(hammerOn ? Color.YELLOW : Color.WHITE); c.drawRoundRect(hammerBtn(), 14 * d, 14 * d, p);
+                p.setColor(Color.WHITE); c.drawRoundRect(resetBtn(), 14 * d, 14 * d, p);
+                p.setColor(Color.BLACK);
+                c.drawText(hammer.name(), 36 * d, 50 * d, p);
+                c.drawText("Reset", 208 * d, 50 * d, p);
+                p.setColor(Color.WHITE); p.setShadowLayer(4, 0, 0, Color.BLACK);
+                c.drawText(world.sunk ? "Titanic sank!" : "Hull hits: " + world.ship.holes.size() + " / " + SandboxCore.SINK_AT, 330 * d, 50 * d, p);
+                p.clearShadowLayer();
                 world.tick(); postInvalidateDelayed(16);
               }
+
               @Override public boolean onTouchEvent(MotionEvent e) {
                 if (e.getAction() != MotionEvent.ACTION_DOWN) return true;
-                if (btn().contains(e.getX(), e.getY())) toolActive = !toolActive;
-                else if (toolActive) hello.onTap(world, e.getX(), e.getY());
+                float x = e.getX(), y = e.getY();
+                if (hammerBtn().contains(x, y)) hammerOn = !hammerOn;
+                else if (resetBtn().contains(x, y)) world.reset();
+                else if (hammerOn) hammer.onTap(world, (x - ox) / s, (y - oy) / s);
                 return true;
               }
             }
